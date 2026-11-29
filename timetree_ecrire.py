@@ -29,7 +29,7 @@ API = "https://timetreeapp.com/api/v1"
 MAX_TENTATIVES = 3
 ORDRE = {"creer": 0, "modifier": 1, "modifier_mission": 1, "copier": 2,
          "copier_mission": 2, "retirer_copie": 3, "retirer_copie_mission": 3,
-         "supprimer": 4}
+         "retirer_de_work": 4, "supprimer": 4}
 
 
 def normaliser(s):
@@ -242,9 +242,11 @@ class TimeTree:
             if not vives:
                 return None
             return min(vives, key=lambda p: min(abs(p[2] - cible), 360 - abs(p[2] - cible)))[0]
-        bleu, rouge = plus_proche(215), plus_proche(0)
-        print("Bleu (SHF) → étiquette %s · rouge (autres) → étiquette %s" % (bleu, rouge))
-        return bleu, rouge
+        # Teintes : bleu ~215 (SHF), rouge ~0 (DCK / « moi » sur Work),
+        # ambre ~45 (« à staffer » = concours en recherche d'équipe sur Work).
+        bleu, rouge, ambre = plus_proche(215), plus_proche(0), plus_proche(45)
+        print("Bleu (SHF) → %s · rouge (DCK/moi) → %s · ambre (à staffer) → %s" % (bleu, rouge, ambre))
+        return bleu, rouge, ambre
 
     def creer(self, cal_id, corps):
         corps = dict(corps, category=1, attendees=[], recurrences=[], file_uuids=[])
@@ -299,9 +301,9 @@ def main():
     # si l'une d'elles a été renommée. A VALIDER n'est jamais écrasée.
     bleu = tt.etiquette(cal_concours, "SHF")
     rouge = tt.etiquette(cal_concours, "DCK")
-    if not bleu or not rouge:
-        b2, r2 = tt.etiquettes_couleur(cal_concours)
-        bleu, rouge = bleu or b2, rouge or r2
+    # L'ambre (« à staffer ») n'a pas de nom : on la prend toujours par la teinte.
+    b2, r2, ambre = tt.etiquettes_couleur(cal_concours)
+    bleu, rouge = bleu or b2, rouge or r2
     print("Étiquettes : SHF → %s · DCK → %s" % (bleu, rouge))
     ids_shf = {c["id"] for c in ts.tout_lire(env, "clients?select=id,nom") if normaliser(c["nom"]).startswith("shf")}
     pers = ts.tout_lire(env, "personnes?select=nom,calendrier,etiquette")
@@ -374,7 +376,16 @@ def main():
 
             if action in ("creer", "modifier"):
                 principal = dict(corps)
-                if ev.get("etiquette_choisie"):          # étiquette choisie par Julien : elle gagne
+                # Sur Work, la COULEUR suit l'état de staffing (0099) : « à staffer »
+                # (équipe incomplète) en ambre, « moi » (Julien dessus) en rouge.
+                # Ça prime sur l'étiquette sémantique SHF/DCK, qui reste pour la
+                # copie chez l'intervenant. Les autres concours gardent la règle d'avant.
+                etat = ev.get("etat_work")
+                if etat == "moi" and rouge:
+                    principal["label_id"] = rouge
+                elif etat == "a_staffer" and ambre:
+                    principal["label_id"] = ambre
+                elif ev.get("etiquette_choisie"):        # étiquette choisie par Julien : elle gagne
                     lab = tt.etiquette(cal_concours, ev["etiquette_choisie"])
                     if lab:
                         principal["label_id"] = lab
@@ -390,8 +401,10 @@ def main():
                     elif not ev.get("timetree_uid"):
                         uuid = tt.creer(cal_concours, principal)
                         # Désormais l'événement EST celui de l'agenda : la synchro le reconnaîtra.
+                        # On efface le marqueur « retiré » : un concours re-posé sur Work
+                        # (ex. après un désistement, 0099) y est bel et bien revenu.
                         ts.requete(env, "PATCH", "evenements?id=eq.%s" % eid,
-                                   {"timetree_uid": uuid, "source": "timetree"}, prefer="return=minimal")
+                                   {"timetree_uid": uuid, "source": "timetree", "retire_agenda_le": None}, prefer="return=minimal")
                     ts.requete(env, "PATCH", "evenements?id=eq.%s" % eid,
                                {"titre_agenda": corps["title"], "cle_agenda": ts.cle_agenda(corps["title"])}, prefer="return=minimal")
                 for c in copies:                          # les copies suivent le concours
@@ -412,6 +425,16 @@ def main():
                     ts.requete(env, "POST", "copies_timetree?on_conflict=evenement_id,personne",
                                [{"evenement_id": eid, "personne": personne, "calendrier": nom_cal, "uuid": uuid}],
                                prefer="resolution=merge-duplicates,return=minimal")
+
+            elif action == "retirer_de_work":
+                # Concours couvert par d'autres (0099) : il QUITTE Work, mais la ligne
+                # en base et les copies chez les intervenants RESTENT (c'est tout
+                # l'intérêt : plus de doublon pour Julien, le concours vit chez ceux
+                # qui le font). Rien à voir avec 'supprimer' qui efface tout.
+                if ev.get("timetree_uid") and ev.get("source") == "timetree":
+                    tt.supprimer(cal_concours, ev["timetree_uid"])
+                ts.requete(env, "PATCH", "evenements?id=eq.%s" % eid,
+                           {"timetree_uid": None, "retire_agenda_le": maintenant}, prefer="return=minimal")
 
             elif action == "retirer_copie":
                 for c in copies:
