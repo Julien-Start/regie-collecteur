@@ -314,7 +314,8 @@ def main():
     # L'ambre (« à staffer ») n'a pas de nom : on la prend toujours par la teinte.
     b2, r2, ambre, vert = tt.etiquettes_couleur(cal_concours)
     bleu, rouge = bleu or b2, rouge or r2
-    print("Étiquettes : SHF → %s · DCK → %s" % (bleu, rouge))
+    vert = tt.etiquette(cal_concours, "vert") or vert   # d'abord l'étiquette nommée « vert », sinon la teinte
+    print("Étiquettes : SHF → %s · DCK → %s · vert (complet) → %s" % (bleu, rouge, vert))
     ids_shf = {c["id"] for c in ts.tout_lire(env, "clients?select=id,nom") if normaliser(c["nom"]).startswith("shf")}
     pers = ts.tout_lire(env, "personnes?select=nom,calendrier,etiquette")
     calendrier_de = {p["nom"]: p["calendrier"] for p in pers if p.get("calendrier")}
