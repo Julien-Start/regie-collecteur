@@ -237,16 +237,26 @@ class TimeTree:
             palette.append((int(k), hexa.upper(), h * 360, sat))
         print("Étiquettes du calendrier des concours : " + ", ".join("%d=#%s" % (i, x) for i, x, _, _ in sorted(palette)))
 
-        def plus_proche(cible):
+        def ecart(h, cible):
+            return min(abs(h - cible), 360 - abs(h - cible))
+
+        def plus_proche(cible, max_ecart=None):
             vives = [p for p in palette if p[3] >= 0.25]
             if not vives:
                 return None
-            return min(vives, key=lambda p: min(abs(p[2] - cible), 360 - abs(p[2] - cible)))[0]
+            best = min(vives, key=lambda p: ecart(p[2], cible))
+            # Avec un seuil (ex. le vert) : on ne colore QUE si une étiquette est
+            # vraiment de cette teinte, sinon None (pas de couleur fausse).
+            if max_ecart is not None and ecart(best[2], cible) > max_ecart:
+                return None
+            return best[0]
         # Teintes : bleu ~215 (SHF), rouge ~0 (DCK / « moi » sur Work),
-        # ambre ~45 (« à staffer » = concours en recherche d'équipe sur Work).
+        # ambre ~45 (« à staffer »), vert ~130 (« complet » = couvert par l'équipe).
         bleu, rouge, ambre = plus_proche(215), plus_proche(0), plus_proche(45)
-        print("Bleu (SHF) → %s · rouge (DCK/moi) → %s · ambre (à staffer) → %s" % (bleu, rouge, ambre))
-        return bleu, rouge, ambre
+        vert = plus_proche(130, 45)   # seuil : pas de vert inventé si l'étiquette n'existe pas
+        print("Bleu (SHF) → %s · rouge (DCK/moi) → %s · ambre (à staffer) → %s · vert (complet) → %s"
+              % (bleu, rouge, ambre, vert))
+        return bleu, rouge, ambre, vert
 
     def creer(self, cal_id, corps):
         corps = dict(corps, category=1, attendees=[], recurrences=[], file_uuids=[])
@@ -302,7 +312,7 @@ def main():
     bleu = tt.etiquette(cal_concours, "SHF")
     rouge = tt.etiquette(cal_concours, "DCK")
     # L'ambre (« à staffer ») n'a pas de nom : on la prend toujours par la teinte.
-    b2, r2, ambre = tt.etiquettes_couleur(cal_concours)
+    b2, r2, ambre, vert = tt.etiquettes_couleur(cal_concours)
     bleu, rouge = bleu or b2, rouge or r2
     print("Étiquettes : SHF → %s · DCK → %s" % (bleu, rouge))
     ids_shf = {c["id"] for c in ts.tout_lire(env, "clients?select=id,nom") if normaliser(c["nom"]).startswith("shf")}
@@ -385,6 +395,8 @@ def main():
                     principal["label_id"] = rouge
                 elif etat == "a_staffer" and ambre:
                     principal["label_id"] = ambre
+                elif etat == "complet" and vert:         # couvert par l'équipe (sans moi) → vert
+                    principal["label_id"] = vert
                 elif ev.get("etiquette_choisie"):        # étiquette choisie par Julien : elle gagne
                     lab = tt.etiquette(cal_concours, ev["etiquette_choisie"])
                     if lab:
